@@ -8,13 +8,19 @@
     "dev": "node --watch src/bot.js"
   },
   "dependencies": {
-    "node-telegram-bot-api": "^0.66.0",
     "axios": "^1.6.0",
-    "dotenv": "^16.3.1"
+    "chart.js": "^4.5.0",
+    "chartjs-node-canvas": "^5.0.0",
+    "dotenv": "^16.3.1",
+    "node-telegram-bot-api": "^0.66.0"
   },
-  "keywords": ["telegram", "bot", "crypto", "token", "scanner"],
+  "keywords": [
+    "telegram",
+    "bot",
+    "crypto",
+    "token",
+    "scanner"
+  ],
   "author": "",
   "license": "MIT"
 }
-
-

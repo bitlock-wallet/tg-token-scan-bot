@@ -164,7 +164,6 @@ temp/
 # API keys and sensitive data (additional protection)
 *secret*
 *key*
-*token*
 !package*.json
 
 # Build artifacts

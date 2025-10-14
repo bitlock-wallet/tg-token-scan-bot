@@ -3,6 +3,7 @@ const axios = require("axios");
 require("dotenv").config();
 
 const { TokenScanner } = require("./services/tokenScanner");
+const { ChartGenerator } = require("./services/chartGenerator");
 const { MessageFormatter } = require("./utils/messageFormatter");
 const { AddressDetector } = require("./utils/addressDetector");
 const { ErrorHandler } = require("./utils/errorHandler");
@@ -13,6 +14,7 @@ class TelegramTokenBot {
       polling: true,
     });
     this.tokenScanner = new TokenScanner();
+    this.chartGenerator = new ChartGenerator();
     this.formatter = new MessageFormatter();
     this.addressDetector = new AddressDetector();
 
@@ -106,21 +108,53 @@ class TelegramTokenBot {
         tokenData = await this.tokenScanner.scanToken(network, tokenAddress);
       }
 
-      const formattedMessage = this.formatter.formatTokenInfo(tokenData);
+      const formattedMessage = this.formatter.formatTokenInfo(tokenData, "1h");
+
+      // Generate chart image
+      let chartBuffer = null;
+      try {
+        chartBuffer = await this.chartGenerator.generatePriceChart(tokenData);
+      } catch (chartError) {
+        console.warn("Failed to generate chart:", chartError.message);
+      }
 
       // Delete the scanning message
       if (scanningMessage) {
         await this.bot.deleteMessage(chatId, scanningMessage.message_id);
       }
 
-      // Send the results with inline keyboard
-      const keyboard = this.formatter.getBitlockKeyboard(tokenData.symbol);
-      await this.bot.sendMessage(chatId, formattedMessage, {
-        parse_mode: "HTML",
-        reply_markup: keyboard,
-        disable_web_page_preview: true,
-        reply_to_message_id: msg?.message_id,
-      });
+      // Send the results with inline keyboard (including timeframe buttons)
+      const keyboard = this.formatter.getBitlockKeyboard(
+        tokenData.symbol,
+        tokenData,
+        "1h"
+      );
+
+      if (chartBuffer) {
+        // Send photo with caption and filename to avoid deprecation warning
+        await this.bot.sendPhoto(
+          chatId,
+          chartBuffer,
+          {
+            caption: formattedMessage,
+            parse_mode: "HTML",
+            reply_markup: keyboard,
+            reply_to_message_id: msg?.message_id,
+          },
+          {
+            filename: `${tokenData.symbol}_chart.png`,
+            contentType: "image/png",
+          }
+        );
+      } else {
+        // Fallback to text message if chart generation fails
+        await this.bot.sendMessage(chatId, formattedMessage, {
+          parse_mode: "HTML",
+          reply_markup: keyboard,
+          disable_web_page_preview: true,
+          reply_to_message_id: msg?.message_id,
+        });
+      }
     } catch (error) {
       console.error("Error scanning token:", error);
 
@@ -140,6 +174,138 @@ class TelegramTokenBot {
       await this.bot.sendMessage(chatId, `❌ ${simpleError}`, {
         reply_to_message_id: msg?.message_id,
       });
+    }
+  }
+
+  async handleChartTimeframeChange(callbackQuery) {
+    const message = callbackQuery.message;
+    const data = callbackQuery.data;
+    const chatId = message.chat.id;
+    const messageId = message.message_id;
+
+    try {
+      // Parse callback data: chart_{timeframe}_{address}_{network}
+      const parts = data.split("_");
+      if (parts.length !== 4) {
+        throw new Error("Invalid callback data format");
+      }
+
+      const [, timeframe, address, network] = parts;
+
+      // Answer the callback query first (this shows loading feedback)
+      await this.bot.answerCallbackQuery(callbackQuery.id, {
+        text: `📊 Generating ${timeframe} chart...`,
+      });
+
+      // Fetch token data for chart generation
+      const tokenData = await this.tokenScanner.scanToken(network, address);
+
+      // Generate new chart with selected timeframe
+      const chartBuffer = await this.chartGenerator.generatePriceChart(
+        tokenData,
+        timeframe
+      );
+
+      // Format the token info message
+      const formattedMessage = this.formatter.formatTokenInfo(
+        tokenData,
+        timeframe
+      );
+
+      // Create updated keyboard with current timeframe highlighted
+      const keyboard = this.formatter.getBitlockKeyboard(
+        tokenData.symbol,
+        tokenData,
+        timeframe
+      );
+
+      // Try to edit the message media first, fallback to delete+send if it fails
+      try {
+        // For editMessageMedia, use InputMediaPhoto format with media buffer
+        const mediaInput = {
+          type: "photo",
+          media: chartBuffer,
+          caption: formattedMessage,
+          parse_mode: "HTML",
+        };
+
+        await this.bot.editMessageMedia(mediaInput, {
+          chat_id: chatId,
+          message_id: messageId,
+          reply_markup: keyboard,
+        });
+      } catch (editError) {
+        console.warn(
+          "editMessageMedia failed, using fallback approach:",
+          editError.message
+        );
+
+        // Fallback: Delete the old message and send a new one
+        try {
+          await this.bot.deleteMessage(chatId, messageId);
+        } catch (deleteError) {
+          console.warn(
+            "Could not delete original message:",
+            deleteError.message
+          );
+        }
+
+        // Send new photo message
+        await this.bot.sendPhoto(
+          chatId,
+          chartBuffer,
+          {
+            caption: formattedMessage,
+            parse_mode: "HTML",
+            reply_markup: keyboard,
+          },
+          {
+            filename: `${tokenData.symbol}_${timeframe}_chart.png`,
+            contentType: "image/png",
+          }
+        );
+      }
+
+      console.log(
+        `Chart regenerated for ${tokenData.symbol} with timeframe: ${timeframe}`
+      );
+    } catch (error) {
+      console.error("Error handling chart timeframe change:", error);
+
+      // Parse timeframe from data for error message
+      let timeframeText = "new";
+      try {
+        const parts = data.split("_");
+        if (parts.length >= 2) {
+          timeframeText = parts[1];
+        }
+      } catch (parseError) {
+        console.warn("Could not parse timeframe from callback data");
+      }
+
+      // Answer callback query with error message
+      try {
+        await this.bot.answerCallbackQuery(callbackQuery.id, {
+          text: `❌ Failed to generate ${timeframeText} chart. Please try again.`,
+          show_alert: true,
+        });
+      } catch (callbackError) {
+        console.error("Error answering callback query:", callbackError);
+      }
+
+      // Also show error message by sending a new message (safer than editing)
+      try {
+        await this.bot.sendMessage(
+          chatId,
+          `❌ Failed to generate ${timeframeText} chart. Please try again.`,
+          {
+            parse_mode: "HTML",
+            reply_to_message_id: messageId,
+          }
+        );
+      } catch (sendError) {
+        console.error("Error sending error message:", sendError);
+      }
     }
   }
 
@@ -241,6 +407,9 @@ Welcome! Use this bot to scan tokens across different networks.
               text: "Could not extract token address",
             });
           }
+        } else if (data.startsWith("chart_")) {
+          // Handle chart timeframe changes
+          await this.handleChartTimeframeChange(callbackQuery);
         }
       } catch (error) {
         console.error("Callback query error:", error);

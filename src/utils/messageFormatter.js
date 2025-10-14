@@ -10,7 +10,7 @@ class MessageFormatter {
     };
   }
 
-  formatTokenInfo(tokenData) {
+  formatTokenInfo(tokenData, timeframe = null) {
     const {
       name,
       symbol,
@@ -43,6 +43,9 @@ class MessageFormatter {
       : "";
     const honeypotInfo = this.formatHoneypotInfo(honeypot);
 
+    // Add timeframe info if provided
+    const timeframeInfo = timeframe ? `\n📈 Chart: ${timeframe}` : "";
+
     let message = `<b>${name} ${symbol}</b>
 ${networkEmoji} ${this.capitalizeFirst(network)} @ ${
       dexId || "DEX"
@@ -53,13 +56,10 @@ ${networkEmoji} ${this.capitalizeFirst(network)} @ ${
 📊 Vol: ${this.formatNumber(volume24h)} ⋅ Age: ${age}
 🚀 1H: ${change1h}${change24h ? ` ⋅ 24H: ${change24h}` : ""}
 ${honeypotWarning}
-${honeypotInfo}
-
-📊 Chart: <a href="https://dexscreener.com/${network}/${address}">DEX</a>
+${honeypotInfo}${timeframeInfo}
 
 <code>${address}</code>
-
-Buy ${symbol} now on Bitlock`;
+`;
 
     return message;
   }
@@ -223,17 +223,39 @@ Buy ${symbol} now on Bitlock`;
     )}\nAddress: <code>${address}</code>\n\nThe token might not be listed on DEX platforms yet.`;
   }
 
-  // Create inline keyboard with Bitlock wallet button
-  getBitlockKeyboard(tokenSymbol = "") {
-    return {
-      inline_keyboard: [
-        [
-          {
-            text: `🚀 Buy ${tokenSymbol} on Bitlock`,
-            url: `https://t.me/bitlockwallet_bot?startapp=${tokenSymbol}`,
-          },
-        ],
+  // Create inline keyboard with Bitlock wallet button and timeframe controls
+  getBitlockKeyboard(
+    tokenSymbol = "",
+    tokenData = null,
+    currentTimeframe = "1h"
+  ) {
+    const keyboard = [
+      [
+        {
+          text: `🚀 Buy ${tokenSymbol} on Bitlock`,
+          url: `https://t.me/bitlockwallet_bot?startapp=${tokenSymbol}`,
+        },
       ],
+    ];
+
+    // Add timeframe buttons if we have token data (for chart regeneration)
+    if (tokenData && tokenData.address) {
+      const timeframes = [
+        { label: "15min", value: "15m" },
+        { label: "1h", value: "1h" },
+        { label: "1d", value: "1d" },
+      ];
+
+      const timeframeButtons = timeframes.map((tf) => ({
+        text: tf.value === currentTimeframe ? `● ${tf.label}` : tf.label,
+        callback_data: `chart_${tf.value}_${tokenData.address}_${tokenData.network}`,
+      }));
+
+      keyboard.push(timeframeButtons);
+    }
+
+    return {
+      inline_keyboard: keyboard,
     };
   }
 }
